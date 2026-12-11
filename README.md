@@ -14,8 +14,16 @@
 
 ## 怎么装
 
+软件源收录以后（编号 `miyu-plugin-review`）：
+
 ```sh
-cd /home/yuanjing
+miyu pkg update
+miyu pkg install miyu-plugin-review
+```
+
+从仓库本地装：
+
+```sh
 miyu pkg install ./miyu-plugin-review
 ```
 
@@ -75,6 +83,18 @@ miyu call plugin_review --action score --target github-bot --json '{"findings": 
 ## 缓存
 
 证据存在 `MIYU_CACHE_DIR/plugin-review/<key>.json`（脚本工具的缓存目录，一般在 `~/.miyu/var/cache/scripts/` 下这个包自己的目录里），`score` 读回它做核实。缓存目录 30 天没动会被清掉，删了重新 `collect` 一次即可。
+
+## 发布
+
+软件源每天收一次打了 `miyu-package` 话题的仓库里最新 Release 的 `.miyu`。改完版本号以后：
+
+```sh
+miyu pkg pack . --out /tmp/out          # 产出 miyu-plugin-review-<版本>.miyu
+git tag v<版本> && git push origin v<版本>
+gh release create v<版本> /tmp/out/miyu-plugin-review-<版本>.miyu --title v<版本>
+```
+
+tag 去掉 `v` 必须和 `package.toml` 里的 `version` 一样；文件名不要改。
 
 ## 许可
 
