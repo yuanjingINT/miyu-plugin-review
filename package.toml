@@ -1,0 +1,7 @@
+[package]
+version = "0.1.0"
+name = { en = "Miyu plugin review", zh = "Miyu 插件审查" }
+summary = { en = "Check a Miyu community package for malicious or risky behaviour before installing it", zh = "装 Miyu 社区软件包之前查一遍有没有恶意或可疑的行为" }
+author = "yuanjingINT"
+license = "MIT"
+icon = "shield-check"
