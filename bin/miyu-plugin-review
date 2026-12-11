@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 MIYU_HOME = os.environ.get("MIYU_HOME") or ""
 STORE = os.path.join(STATE_DIR, "verdicts.json")
@@ -154,6 +154,15 @@ def rows():
     return index, store, items, counts
 
 
+def detail(item):
+    version = f"v{item['version']}"
+    summary = (item.get("summary") or "").strip()
+    if summary:
+        summary = summary[:70] + ("…" if len(summary) > 70 else "")
+        return f"{version} · {summary}"
+    return version
+
+
 def content():
     index, store, items, counts = rows()
     if index is None:
@@ -172,7 +181,7 @@ def content():
     if shown:
         blocks.append({"type": "list", "items": [{
             "title": item["id"],
-            "detail": (f"v{item['version']} · {item['summary']}" if item["summary"] else f"v{item['version']}"),
+            "detail": detail(item),
             "right": [{"text": text(item["meta"]["zh"], item["meta"]["en"]), "tone": item["meta"]["tone"]}],
             "state": item["meta"]["state"],
         } for item in shown]})
@@ -290,6 +299,12 @@ def serve():
         method = message.get("method")
         request_id = message.get("id")
         params = message.get("params") or {}
+        if method is None and "error" in message:
+            if request_id == "hello":
+                sys.exit(1)
+            if str(request_id).startswith("w"):
+                print("widget.set failed:", json.dumps(message.get("error"), ensure_ascii=False), file=sys.stderr, flush=True)
+            continue
         if request_id == "hello":
             if "error" in message:
                 sys.exit(1)
