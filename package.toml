@@ -1,6 +1,6 @@
 [package]
 protocol = [1, 1]
-version = "0.3.1"
+version = "0.4.0"
 name = { en = "Miyu plugin review", zh = "Miyu 插件审查" }
 summary = { en = "Check a Miyu community package for malicious or risky behaviour, and keep a safety panel of every community package in the sidebar", zh = "装 Miyu 社区软件包之前查一遍有没有恶意或可疑的行为，侧边栏里常驻一块社区包的安全名单" }
 author = "yuanjingINT"

@@ -15,13 +15,13 @@ import sys
 import threading
 import time
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
+STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
+MIYU_HOME = os.environ.get("MIYU_HOME") or ""
 AUTO_ENABLED = True
 AUTO_GAP = 900  # 重启核心很频繁时，至少隔这么久再启动一次扫描
-STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
-MIYU_HOME = os.environ.get("MIYU_HOME") or ""
 STORE = os.path.join(STATE_DIR, "verdicts.json")
 INDEX = os.path.join(MIYU_HOME, "var", "cache", "packages", "sync", "index.json")
 
@@ -33,6 +33,38 @@ LEVELS = {
 PENDING = {"zh": "待审", "en": "to review", "tone": "dim", "state": "todo", "rank": 2}
 
 TOOLS = [
+    {
+        "name": "plugin_review",
+        "description": "Security review of one Miyu package in two steps: collect returns the evidence (manifest, every text file, index metadata, facts), score checks the signals you report and rates them by fixed rules. Use it before installing a community package.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["collect", "score"],
+                           "description": "collect: gather the evidence. score: rate the findings you report. Default collect."},
+                "target": {"type": "string",
+                           "description": "A package id from the software index, a local package folder, or a .miyu file."},
+                "findings": {"type": "array", "description": "score only: the signals you found, empty if none.",
+                             "items": {"type": "object", "properties": {
+                                 "category": {"type": "string", "description": "One category name from the review skill."},
+                                 "file": {"type": "string", "description": "A file path, index_record or facts."},
+                                 "evidence": {"type": "string", "description": "One line copied exactly from the evidence."},
+                                 "summary": {"type": "string", "description": "One line: what it does and why it matters."}},
+                                 "required": ["category", "evidence", "summary"]}},
+                "intent": {"type": "string", "description": "score only: 1-3 sentences on what the package installs, how, and where the code comes from."},
+                "notes": {"type": "array", "items": {"type": "string"},
+                          "description": "score only: 0-2 short plain-language notes for the user."},
+                "format": {"type": "string", "enum": ["md", "json"],
+                           "description": "md (default) for reading; json for code."},
+            },
+            "required": ["target"],
+        },
+        "access": "read",
+        "venues": ["local"],
+        "timeout_ms": 600000,
+        "clicall": True,
+        "display_name": {"zh": "审查插件", "en": "Review plugin"},
+        "subject": "target",
+    },
     {
         "name": "plugin_review_status",
         "description": "List Miyu community packages and whether each one has a current security verdict. "
@@ -242,8 +274,9 @@ def maybe_autoscan():
         os.makedirs(LOG_DIR, exist_ok=True)
         prompt = ("插件启动扫描：调用 plugin_review_status 取待审的社区包（本次最多 8 个），"
                   "逐个用 subagent(pool=lite, read_only=true) 按 plugin-review 技能审查（collect → score），"
-                  "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings；"
-                  "最后用中文简短汇报审了几个、几个安全、谨慎或风险的包名和原因。不要安装任何被审的包。")
+                  "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings。"
+                  "只做审查：不要调用别的工具，不要发图片、表情、语音，不要安装任何被审的包。"
+                  "最后用中文简短汇报审了几个、几个安全、谨慎或风险的包名和原因。")
         log = open(os.path.join(LOG_DIR, "auto-scan.log"), "a")
         subprocess.Popen([PROGRAM, "ask", "--permission", "full", "--no-memory", "--no-persona", prompt],
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -272,9 +305,33 @@ def ticker():
             pass
 
 
+def run_review(request_id, args):
+    script = os.path.join(os.environ.get("MIYU_APP_DIR") or "", "scripts", "plugin_review.py")
+    if not os.path.isfile(script):
+        reply(request_id, {"blocks": [{"type": "text", "text": "review script is missing: " + script}], "error": True})
+        return
+    try:
+        proc = subprocess.run([sys.executable, script], input=json.dumps(args, ensure_ascii=False),
+                              capture_output=True, text=True, timeout=580)
+    except subprocess.TimeoutExpired:
+        reply(request_id, {"blocks": [{"type": "text", "text": "Review timed out after 580 seconds."}], "error": True})
+        return
+    out = (proc.stdout or "").strip()
+    if proc.returncode != 0:
+        reply(request_id, {"blocks": [{"type": "text",
+                                       "text": (out + "\n" + (proc.stderr or "")).strip()[:8000]}], "error": True})
+        return
+    if not out:
+        out = "{}"
+    reply(request_id, {"blocks": [{"type": "text", "text": out[:200000]}]})
+
+
 def handle_tool(request_id, params):
     name = params.get("tool")
     args = params.get("args") or {}
+    if name == "plugin_review":
+        run_review(request_id, args)
+        return
     if name == "plugin_review_status":
         index, store, items, counts = rows()
         pending = [{"id": item["id"], "version": item["version"]}
