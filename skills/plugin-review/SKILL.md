@@ -31,17 +31,17 @@ The review is long reading, not hard thinking, so by default let a lightweight s
 
 If you are the subagent: do only this, do not install anything, and return the score JSON as your report.
 
-## The safety panel and the daily scan
+## The safety panel and the start-up scan
 
 The package keeps a sidebar widget (`safety`) listing every community package from the software index: `安全` (safe, verified low), `谨慎` (medium), `风险` (high), `待审` (new version not reviewed yet). Two tools from the extension feed it:
 
 - `plugin_review_status` (read): returns the counts, the `pending` list (new or changed community packages) and the recorded verdicts. `miyu call plugin_review_status` also works.
 - `plugin_review_record` (write): `{package, version, level, summary, findings}` — call it once per reviewed package so the panel updates and the package stops showing as pending.
 
-A daily scheduled scan runs in this session. Its job:
+After the core starts (or when a scheduled task fires), a background session runs the scan. Its job:
 
 1. Call `plugin_review_status`. If `pending` is empty, say so in one line and stop.
-2. Review each pending package the normal way: collect, then delegate to a `lite` subagent as above (at most 8 in one run; the rest stay pending for tomorrow).
+2. Review each pending package the normal way: collect, then delegate to a `lite` subagent as above (at most 8 in one run; the rest stay pending for the next run).
 3. After each score, call `plugin_review_record` with the level and a one-line summary. `medium` and `high` are the ones the panel marks in colour.
 4. Finish with a short report in the user's language: how many were reviewed, how many are safe, and the ones that are not — package, level, the signal in one line. No findings at all is also a result worth saying.
 

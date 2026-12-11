@@ -10,11 +10,16 @@ AI 审完一个包以后调用 plugin_review_record 记下结论，这块列表�
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
 
-VERSION = "0.2.1"
+VERSION = "0.3.1"
+PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
+LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
+AUTO_ENABLED = True
+AUTO_GAP = 900  # 重启核心很频繁时，至少隔这么久再启动一次扫描
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 MIYU_HOME = os.environ.get("MIYU_HOME") or ""
 STORE = os.path.join(STATE_DIR, "verdicts.json")
@@ -218,6 +223,46 @@ def push(force=False):
     send({"jsonrpc": "2.0", "id": "w%d" % int(time.time() * 1000), "method": "widget.set", "params": widget})
 
 
+def maybe_autoscan():
+    """核心启动以后，如果社区包有没审过的，就开一个后台会话去审：AI 那一侧仍然走技能里的流程。"""
+    if not AUTO_ENABLED:
+        return
+    try:
+        index, store, items, _counts = rows()
+        if index is None:
+            return
+        if not any(item["level"] is None for item in items):
+            return
+        now = int(time.time())
+        if now - int(store.get("auto_scan") or 0) < AUTO_GAP:
+            return
+    except Exception:
+        return
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        prompt = ("插件启动扫描：调用 plugin_review_status 取待审的社区包（本次最多 8 个），"
+                  "逐个用 subagent(pool=lite, read_only=true) 按 plugin-review 技能审查（collect → score），"
+                  "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings；"
+                  "最后用中文简短汇报审了几个、几个安全、谨慎或风险的包名和原因。不要安装任何被审的包。")
+        log = open(os.path.join(LOG_DIR, "auto-scan.log"), "a")
+        subprocess.Popen([PROGRAM, "ask", "--permission", "full", "--no-memory", "--no-persona", prompt],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                         start_new_session=True)
+        store = load_store()
+        store["auto_scan"] = now
+        save_store(store)
+    except Exception as exc:  # noqa: BLE001
+        print("auto scan failed to start:", exc, file=sys.stderr, flush=True)
+
+
+def auto_scan_later():
+    time.sleep(8)
+    try:
+        maybe_autoscan()
+    except Exception:
+        pass
+
+
 def ticker():
     while True:
         time.sleep(20)
@@ -310,11 +355,17 @@ def serve():
                 sys.exit(1)
             global _language
             _language = (message.get("result") or {}).get("language") or "zh"
+            global AUTO_ENABLED
+            config = (message.get("result") or {}).get("config") or {}
+            value = config.get("miyu-plugin-review.auto_scan", config.get("auto_scan"))
+            if isinstance(value, bool):
+                AUTO_ENABLED = value
             send({"jsonrpc": "2.0", "id": "tools", "method": "provide", "params": {"tools": TOOLS}})
             send({"jsonrpc": "2.0", "id": "methods", "method": "package.methods",
                   "params": {"methods": [{"name": "detail", "timeout_ms": 5000}]}})
             ready = True
             push(force=True)
+            threading.Thread(target=auto_scan_later, daemon=True).start()
             continue
         if method == "widget.watch" and params.get("widget") == "safety":
             _watched.add(params.get("session") or "-")
@@ -329,6 +380,10 @@ def serve():
         elif method == "tool.cancel":
             pass
         elif method == "extension.config":
+            keys = params.get("keys") or {}
+            value = keys.get("miyu-plugin-review.auto_scan", keys.get("auto_scan"))
+            if isinstance(value, bool):
+                AUTO_ENABLED = value
             push(force=True)
         elif method == "method.call" and params.get("method") == "detail":
             reply(request_id, {"content": content()})

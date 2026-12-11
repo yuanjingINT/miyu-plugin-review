@@ -1,6 +1,6 @@
 [package]
 protocol = [1, 1]
-version = "0.2.1"
+version = "0.3.1"
 name = { en = "Miyu plugin review", zh = "Miyu 插件审查" }
 summary = { en = "Check a Miyu community package for malicious or risky behaviour, and keep a safety panel of every community package in the sidebar", zh = "装 Miyu 社区软件包之前查一遍有没有恶意或可疑的行为，侧边栏里常驻一块社区包的安全名单" }
 author = "yuanjingINT"
@@ -17,6 +17,13 @@ about = { en = "Show the plugin safety panel data", zh = "查看插件安全名�
 args = ["serve"]
 start = "always"
 capabilities = ["widgets", "tools"]
+
+[settings.auto_scan]
+type = "bool"
+default = true
+applies = "now"
+name = { en = "Scan on start-up", zh = "启动时自动审查" }
+description = { en = "When the core starts, review community packages that are new or changed, using the light model pool. Off means only manual and scheduled scans.", zh = "核心启动时，把新出现或版本变了的社区包交给轻量模型池审一遍；关掉以后只手动或定时审。" }
 
 [[widget]]
 id = "safety"
