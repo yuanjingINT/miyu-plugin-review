@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
@@ -488,7 +488,8 @@ def serve():
                 AUTO_ENABLED = value
             send({"jsonrpc": "2.0", "id": "tools", "method": "provide", "params": {"tools": TOOLS}})
             send({"jsonrpc": "2.0", "id": "methods", "method": "package.methods",
-                  "params": {"methods": [{"name": "detail", "timeout_ms": 5000}]}})
+                  "params": {"methods": [{"name": "detail", "timeout_ms": 5000},
+                                           {"name": "badges", "timeout_ms": 5000}]}})
             ready = True
             push(force=True)
             threading.Thread(target=auto_scan_later, daemon=True).start()
@@ -513,6 +514,12 @@ def serve():
             push(force=True)
         elif method == "method.call" and params.get("method") == "detail":
             reply(request_id, {"content": content()})
+        elif method == "method.call" and params.get("method") == "badges":
+            _index, _store, items, _counts = rows()
+            reply(request_id, {"verdicts": {
+                item["id"]: {"level": item["level"], "version": item["version"], "summary": item["summary"]}
+                for item in items if item["level"] and not item["busy"]
+            }})
     sys.exit(0)
 
 

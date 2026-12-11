@@ -1,0 +1,15 @@
+/* 审查结论的标签：样子跟「官方 / 社区」那一排一致，只换字色和底色。 */
+.mk-tag.mpv-tag.is-low {
+  background: color-mix(in srgb, var(--t-good) 14%, transparent);
+  color: var(--t-good);
+}
+
+.mk-tag.mpv-tag.is-medium {
+  background: color-mix(in srgb, var(--t-warn) 16%, transparent);
+  color: var(--t-warn);
+}
+
+.mk-tag.mpv-tag.is-high {
+  background: color-mix(in srgb, var(--t-error) 16%, transparent);
+  color: var(--t-error);
+}

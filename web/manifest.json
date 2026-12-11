@@ -1,0 +1,12 @@
+{
+  "name": {
+    "zh": "插件安全标签",
+    "en": "Plugin safety tags"
+  },
+  "kind": "optional",
+  "description": {
+    "zh": "在「下载软件」的每张卡片上，把审查过的社区包标成安全、谨慎或风险。"
+  },
+  "inject": ["core"],
+  "styles": ["style.css"]
+}
