@@ -258,15 +258,19 @@ def push(force=False):
 def maybe_autoscan():
     """核心启动以后，如果社区包有没审过的，就开一个后台会话去审：AI 那一侧仍然走技能里的流程。"""
     if not AUTO_ENABLED:
+        print("auto scan: disabled by setting", file=sys.stderr, flush=True)
         return
     try:
         index, store, items, _counts = rows()
         if index is None:
+            print("auto scan: no index", file=sys.stderr, flush=True)
             return
         if not any(item["level"] is None for item in items):
+            print("auto scan: nothing pending", file=sys.stderr, flush=True)
             return
         now = int(time.time())
         if now - int(store.get("auto_scan") or 0) < AUTO_GAP:
+            print("auto scan: throttled", file=sys.stderr, flush=True)
             return
     except Exception:
         return
@@ -284,6 +288,7 @@ def maybe_autoscan():
         store = load_store()
         store["auto_scan"] = now
         save_store(store)
+        print("auto scan: started", file=sys.stderr, flush=True)
     except Exception as exc:  # noqa: BLE001
         print("auto scan failed to start:", exc, file=sys.stderr, flush=True)
 
