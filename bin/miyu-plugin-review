@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""插件安全的侧边栏界面块，外加记录审查结论的两件工具。
+
+这个程序是 miyu-plugin-review 的常驻扩展：读本机缓存里的软件源索引，和
+MIYU_STATE_DIR 里的 verdicts.json 对照，把社区软件包画成一块列表：安全的打
+「安全」，有风险信号的打「谨慎」「风险」，新版本还没审的写「待审」。
+
+AI 审完一个包以后调用 plugin_review_record 记下结论，这块列表马上跟着变。
+"""
+
+import json
+import os
+import sys
+import threading
+import time
+
+VERSION = "0.2.0"
+STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
+MIYU_HOME = os.environ.get("MIYU_HOME") or ""
+STORE = os.path.join(STATE_DIR, "verdicts.json")
+INDEX = os.path.join(MIYU_HOME, "var", "cache", "packages", "sync", "index.json")
+
+LEVELS = {
+    "low": {"zh": "安全", "en": "safe", "tone": "good", "state": "done", "rank": 3},
+    "medium": {"zh": "谨慎", "en": "caution", "tone": "warn", "state": "failed", "rank": 1},
+    "high": {"zh": "风险", "en": "risky", "tone": "bad", "state": "failed", "rank": 0},
+}
+PENDING = {"zh": "待审", "en": "to review", "tone": "dim", "state": "todo", "rank": 2}
+
+TOOLS = [
+    {
+        "name": "plugin_review_status",
+        "description": "List Miyu community packages and whether each one has a current security verdict. "
+                       "Use it before an automatic scan to get the packages that need review.",
+        "input_schema": {"type": "object", "properties": {}},
+        "access": "read",
+        "venues": ["local"],
+        "clicall": True,
+        "display_name": {"zh": "插件审查进度", "en": "Plugin review status"},
+    },
+    {
+        "name": "plugin_review_record",
+        "description": "Record the security verdict for one Miyu community package and update the safety panel. "
+                       "Call it after plugin_review score, once per package.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Package id from the software index."},
+                "version": {"type": "string", "description": "The version that was reviewed."},
+                "level": {"type": "string", "enum": ["low", "medium", "high"],
+                          "description": "The level plugin_review score returned."},
+                "summary": {"type": "string", "description": "One short line for the panel."},
+                "findings": {
+                    "type": "array",
+                    "description": "Optional: one line per finding, category and what it does.",
+                    "items": {"type": "string"},
+                },
+            },
+            "required": ["package", "level"],
+        },
+        "access": "write",
+        "venues": ["local"],
+        "display_name": {"zh": "记录审查结论", "en": "Record review verdict"},
+        "subject": "package",
+    },
+]
+
+_lock = threading.Lock()
+_watched = set()
+_last_render = {"sig": None}
+_language = "zh"
+
+
+def send(message):
+    with _lock:
+        sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def reply(request_id, result):
+    send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
+def text(zh, en=None):
+    return {"zh": zh, "en": en or zh}
+
+
+def load_store():
+    try:
+        with open(STORE, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if isinstance(data, dict) and isinstance(data.get("packages"), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"schema": 1, "packages": {}}
+
+
+def save_store(store):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = STORE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(store, handle, ensure_ascii=False, sort_keys=True)
+    os.replace(tmp, STORE)
+
+
+def load_index():
+    try:
+        with open(INDEX, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if isinstance(data, dict) and isinstance(data.get("packages"), list):
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def community_packages(index):
+    packages = []
+    for item in (index or {}).get("packages") or []:
+        if item.get("official") or not item.get("id"):
+            continue
+        packages.append(item)
+    return packages
+
+
+def rows():
+    index = load_index()
+    store = load_store()
+    verdicts = store.get("packages") or {}
+    items, counts = [], {"total": 0, "safe": 0, "warn": 0, "pending": 0}
+    for package in community_packages(index):
+        pid, version = package["id"], str(package.get("version") or "")
+        verdict = verdicts.get(pid)
+        current = bool(verdict) and str(verdict.get("version") or "") == version
+        if current:
+            level = verdict.get("level")
+            meta = LEVELS.get(level, LEVELS["low"])
+        else:
+            level, meta = None, PENDING
+        counts["total"] += 1
+        if level == "low":
+            counts["safe"] += 1
+        elif level in ("medium", "high"):
+            counts["warn"] += 1
+        else:
+            counts["pending"] += 1
+        items.append({
+            "id": pid, "version": version, "level": level, "meta": meta,
+            "summary": (verdict or {}).get("summary") if current else None,
+            "rank": meta["rank"],
+        })
+    items.sort(key=lambda item: (item["rank"], item["id"]))
+    return index, store, items, counts
+
+
+def content():
+    index, store, items, counts = rows()
+    if index is None:
+        return [{"type": "heading", "text": text("插件安全", "Plugin safety")},
+                {"type": "text", "text": text("还没拿到软件源索引，运行一次 miyu pkg update 就来了。",
+                                              "The software index is missing. Run miyu pkg update once."),
+                 "tone": "dim"}]
+    blocks = [{"type": "heading", "text": text("插件安全", "Plugin safety")},
+              {"type": "text",
+               "text": text(f"社区包 {counts['total']} · 安全 {counts['safe']} · 待审 {counts['pending']}"
+                            + (f" · 有风险 {counts['warn']}" if counts["warn"] else ""),
+                            f"{counts['total']} community · {counts['safe']} safe · {counts['pending']} to review"
+                            + (f" · {counts['warn']} flagged" if counts["warn"] else "")),
+               "tone": "bad" if counts["warn"] else "dim"}]
+    shown = items[:24]
+    if shown:
+        blocks.append({"type": "list", "items": [{
+            "title": item["id"],
+            "detail": (f"v{item['version']} · {item['summary']}" if item["summary"] else f"v{item['version']}"),
+            "right": [{"text": text(item["meta"]["zh"], item["meta"]["en"]), "tone": item["meta"]["tone"]}],
+            "state": item["meta"]["state"],
+        } for item in shown]})
+    if len(items) > len(shown):
+        blocks.append({"type": "text", "text": text(f"还有 {len(items) - len(shown)} 个没列出",
+                                                    f"{len(items) - len(shown)} more not shown"), "tone": "dim"})
+    last = store.get("updated")
+    if last:
+        blocks.append({"type": "text", "text": text(
+            "上次审查 " + time.strftime("%m-%d %H:%M", time.localtime(last)),
+            "Last review " + time.strftime("%Y-%m-%d %H:%M", time.localtime(last))), "tone": "dim"})
+    return blocks
+
+
+def signature():
+    parts = []
+    for path in (STORE, INDEX):
+        try:
+            stat = os.stat(path)
+            parts.append((path, stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            parts.append((path, 0, 0))
+    return tuple(parts)
+
+
+def push(force=False):
+    if not _watched and not force:
+        return
+    sig = signature()
+    if not force and sig == _last_render["sig"]:
+        return
+    _last_render["sig"] = sig
+    widget = {"widget": "safety", "content": content()}
+    send({"jsonrpc": "2.0", "id": "w%d" % int(time.time() * 1000), "method": "widget.set", "params": widget})
+
+
+def ticker():
+    while True:
+        time.sleep(20)
+        try:
+            push()
+        except Exception:
+            pass
+
+
+def handle_tool(request_id, params):
+    name = params.get("tool")
+    args = params.get("args") or {}
+    if name == "plugin_review_status":
+        index, store, items, counts = rows()
+        pending = [{"id": item["id"], "version": item["version"]}
+                   for item in items if item["level"] is None]
+        data = {
+            "index": bool(index),
+            "counts": counts,
+            "pending": pending,
+            "verdicts": {item["id"]: {"version": item["version"], "level": item["level"],
+                                      "summary": item["summary"]}
+                         for item in items if item["level"]},
+        }
+        if index is None:
+            data["hint"] = "The software index is missing; run miyu pkg update first."
+        reply(request_id, {"blocks": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}],
+                           "data": data})
+        return
+    if name == "plugin_review_record":
+        pid = str(args.get("package") or "").strip()
+        level = str(args.get("level") or "").strip()
+        if not pid or level not in LEVELS:
+            reply(request_id, {"blocks": [{"type": "text",
+                                           "text": "Need package and level (low, medium or high)."}],
+                               "error": True})
+            return
+        version = str(args.get("version") or "")
+        if not version:
+            index = load_index()
+            for item in (index or {}).get("packages") or []:
+                if item.get("id") == pid:
+                    version = str(item.get("version") or "")
+                    break
+        findings = [str(line)[:300] for line in (args.get("findings") or [])][:12]
+        store = load_store()
+        store.setdefault("packages", {})[pid] = {
+            "version": version,
+            "level": level,
+            "summary": str(args.get("summary") or "")[:200],
+            "findings": findings,
+            "scanned_at": int(time.time()),
+        }
+        store["schema"] = 1
+        store["updated"] = int(time.time())
+        save_store(store)
+        push(force=True)
+        remaining = sum(1 for item in rows()[2] if item["level"] is None)
+        reply(request_id, {"blocks": [{"type": "text",
+                                       "text": f"Recorded {pid} {version} as {level}; {remaining} still to review."}],
+                           "human": f"记录 {pid} 为 {LEVELS[level]['zh']}"})
+        return
+    reply(request_id, {"blocks": [{"type": "text", "text": "Unknown tool."}], "error": True})
+
+
+def serve():
+    send({"jsonrpc": "2.0", "id": "hello", "method": "hello",
+          "params": {"protocol": [1, 1], "head": {"kind": "hello", "version": VERSION}}})
+    ready = False
+    threading.Thread(target=ticker, daemon=True).start()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        method = message.get("method")
+        request_id = message.get("id")
+        params = message.get("params") or {}
+        if request_id == "hello":
+            if "error" in message:
+                sys.exit(1)
+            global _language
+            _language = (message.get("result") or {}).get("language") or "zh"
+            send({"jsonrpc": "2.0", "id": "tools", "method": "provide", "params": {"tools": TOOLS}})
+            send({"jsonrpc": "2.0", "id": "methods", "method": "package.methods",
+                  "params": {"methods": [{"name": "detail", "timeout_ms": 5000}]}})
+            ready = True
+            push(force=True)
+            continue
+        if method == "widget.watch" and params.get("widget") == "safety":
+            _watched.add(params.get("session") or "-")
+            push(force=True)
+        elif method == "widget.unwatch" and params.get("widget") == "safety":
+            _watched.discard(params.get("session") or "-")
+        elif method == "tool.call":
+            try:
+                handle_tool(request_id, params)
+            except Exception as exc:  # noqa: BLE001 - 不能因为一次调用把扩展弄死
+                reply(request_id, {"blocks": [{"type": "text", "text": f"Failed: {exc}"}], "error": True})
+        elif method == "tool.cancel":
+            pass
+        elif method == "extension.config":
+            push(force=True)
+        elif method == "method.call" and params.get("method") == "detail":
+            reply(request_id, {"content": content()})
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["serve"]:
+        serve()
+    else:
+        print("This program is started by the Miyu core: miyu plugin-review serve", file=sys.stderr)
+        sys.exit(2)

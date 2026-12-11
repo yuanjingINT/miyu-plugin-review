@@ -1,7 +1,24 @@
 [package]
-version = "0.1.0"
+protocol = [1, 1]
+version = "0.2.0"
 name = { en = "Miyu plugin review", zh = "Miyu 插件审查" }
-summary = { en = "Check a Miyu community package for malicious or risky behaviour before installing it", zh = "装 Miyu 社区软件包之前查一遍有没有恶意或可疑的行为" }
+summary = { en = "Check a Miyu community package for malicious or risky behaviour, and keep a safety panel of every community package in the sidebar", zh = "装 Miyu 社区软件包之前查一遍有没有恶意或可疑的行为，侧边栏里常驻一块社区包的安全名单" }
 author = "yuanjingINT"
+upstream = "https://github.com/yuanjingINT/miyu-plugin-review"
 license = "MIT"
 icon = "shield-check"
+
+[command]
+name = "plugin-review"
+program = "miyu-plugin-review"
+about = { en = "Show the plugin safety panel data", zh = "查看插件安全名单" }
+
+[process]
+args = ["serve"]
+start = "always"
+capabilities = ["widgets", "tools"]
+
+[[widget]]
+id = "safety"
+place = "sidebar"
+title = { zh = "插件安全", en = "Plugin safety" }
