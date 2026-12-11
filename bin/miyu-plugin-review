@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
@@ -31,6 +31,12 @@ LEVELS = {
     "high": {"zh": "风险", "en": "risky", "tone": "bad", "state": "failed", "rank": 0},
 }
 PENDING = {"zh": "待审", "en": "to review", "tone": "dim", "state": "todo", "rank": 2}
+REVIEWING = {"zh": "审查中", "en": "reviewing", "tone": "accent", "state": "doing", "rank": 0}
+FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+REVIEWING_TTL = 300  # 一次审查里 collect 和 score 之间会停一会儿；超过这么久没动静就当它结束了
+_frame = 0
+_review_lock = threading.Lock()
+reviewing = {}
 
 TOOLS = [
     {
@@ -161,11 +167,24 @@ def community_packages(index):
     return packages
 
 
+def active_reviewing(store):
+    now = time.time()
+    found = {}
+    for pid, entry in (store.get("reviewing") or {}).items():
+        try:
+            if now - float(entry.get("since") or 0) < REVIEWING_TTL:
+                found[pid] = entry
+        except (TypeError, ValueError):
+            continue
+    return found
+
+
 def rows():
     index = load_index()
     store = load_store()
     verdicts = store.get("packages") or {}
-    items, counts = [], {"total": 0, "safe": 0, "warn": 0, "pending": 0}
+    ongoing = active_reviewing(store)
+    items, counts = [], {"total": 0, "safe": 0, "warn": 0, "pending": 0, "reviewing": 0}
     for package in community_packages(index):
         pid, version = package["id"], str(package.get("version") or "")
         verdict = verdicts.get(pid)
@@ -175,6 +194,9 @@ def rows():
             meta = LEVELS.get(level, LEVELS["low"])
         else:
             level, meta = None, PENDING
+        busy = pid in ongoing
+        if busy:
+            meta = REVIEWING
         counts["total"] += 1
         if level == "low":
             counts["safe"] += 1
@@ -182,10 +204,12 @@ def rows():
             counts["warn"] += 1
         else:
             counts["pending"] += 1
+        if busy:
+            counts["reviewing"] += 1
         items.append({
             "id": pid, "version": version, "level": level, "meta": meta,
             "summary": (verdict or {}).get("summary") if current else None,
-            "rank": meta["rank"],
+            "rank": meta["rank"], "busy": busy,
         })
     items.sort(key=lambda item: (item["rank"], item["id"]))
     return index, store, items, counts
@@ -210,18 +234,23 @@ def content():
     blocks = [{"type": "heading", "text": text("插件安全", "Plugin safety")},
               {"type": "text",
                "text": text(f"社区包 {counts['total']} · 安全 {counts['safe']} · 待审 {counts['pending']}"
-                            + (f" · 有风险 {counts['warn']}" if counts["warn"] else ""),
+                            + (f" · 有风险 {counts['warn']}" if counts["warn"] else "")
+                            + (f" · 审查中 {counts['reviewing']}" if counts["reviewing"] else ""),
                             f"{counts['total']} community · {counts['safe']} safe · {counts['pending']} to review"
-                            + (f" · {counts['warn']} flagged" if counts["warn"] else "")),
+                            + (f" · {counts['warn']} flagged" if counts["warn"] else "")
+                            + (f" · {counts['reviewing']} reviewing" if counts["reviewing"] else "")),
                "tone": "bad" if counts["warn"] else "dim"}]
     shown = items[:24]
     if shown:
-        blocks.append({"type": "list", "items": [{
-            "title": item["id"],
-            "detail": detail(item),
-            "right": [{"text": text(item["meta"]["zh"], item["meta"]["en"]), "tone": item["meta"]["tone"]}],
-            "state": item["meta"]["state"],
-        } for item in shown]})
+        def row(item):
+            if item["busy"]:
+                return {"title": item["id"], "detail": detail(item),
+                        "right": [{"text": f"{FRAMES[_frame % len(FRAMES)]} {REVIEWING['zh']}", "tone": "accent"}],
+                        "state": "doing"}
+            return {"title": item["id"], "detail": detail(item),
+                    "right": [{"text": text(item["meta"]["zh"], item["meta"]["en"]), "tone": item["meta"]["tone"]}],
+                    "state": item["meta"]["state"]}
+        blocks.append({"type": "list", "items": [row(item) for item in shown]})
     if len(items) > len(shown):
         blocks.append({"type": "text", "text": text(f"还有 {len(items) - len(shown)} 个没列出",
                                                     f"{len(items) - len(shown)} more not shown"), "tone": "dim"})
@@ -302,15 +331,49 @@ def auto_scan_later():
 
 
 def ticker():
+    global _frame
     while True:
-        time.sleep(20)
         try:
-            push()
+            busy = bool(active_reviewing(load_store()))
+        except Exception:
+            busy = False
+        time.sleep(0.4 if busy and _watched else 20)
+        _frame += 1
+        try:
+            push(force=busy and bool(_watched))
         except Exception:
             pass
 
 
+def mark_reviewing(pid):
+    with _review_lock:
+        store = load_store()
+        store.setdefault("reviewing", {})[pid] = {"since": int(time.time())}
+        save_store(store)
+    push(force=True)
+
+
+def clear_reviewing(pid):
+    with _review_lock:
+        store = load_store()
+        if (store.get("reviewing") or {}).pop(pid, None) is not None:
+            save_store(store)
+    push(force=True)
+
+
+def review_target_id(target):
+    if not target or os.sep in str(target) or str(target).endswith(".miyu"):
+        return None
+    for package in community_packages(load_index()):
+        if package.get("id") == target:
+            return target
+    return None
+
+
 def run_review(request_id, args):
+    pid = review_target_id(args.get("target"))
+    if pid:
+        mark_reviewing(pid)
     script = os.path.join(os.environ.get("MIYU_APP_DIR") or "", "scripts", "plugin_review.py")
     if not os.path.isfile(script):
         reply(request_id, {"blocks": [{"type": "text", "text": "review script is missing: " + script}], "error": True})
@@ -371,6 +434,7 @@ def handle_tool(request_id, params):
                     break
         findings = [str(line)[:300] for line in (args.get("findings") or [])][:12]
         store = load_store()
+        (store.get("reviewing") or {}).pop(pid, None)
         store.setdefault("packages", {})[pid] = {
             "version": version,
             "level": level,
