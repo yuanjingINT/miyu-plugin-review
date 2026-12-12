@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.7.1"
+VERSION = "0.8.0"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
@@ -530,12 +530,22 @@ def serve():
                     "最后用中文简短汇报审了几个、几个安全、谨慎或风险的包名和原因。")
             reply(request_id, {"started": len(ids), "packages": ids})
         elif method == "method.call" and params.get("method") == "badges":
-            _index, _store, items, _counts = rows()
-            reply(request_id, {"verdicts": {
-                item["id"]: {"level": item["level"], "version": item["version"], "summary": item["summary"]}
-                for item in items if item["level"] and not item["busy"]
-            }, "community": [item["id"] for item in items],
-                "reviewing": [item["id"] for item in items if item["busy"]]})
+            _index, store, items, counts = rows()
+            verdicts = {}
+            for item in items:
+                entry = (store.get("packages") or {}).get(item["id"]) or {}
+                if item["level"] and str(entry.get("version") or "") == item["version"] and not item["busy"]:
+                    verdicts[item["id"]] = {
+                        "level": item["level"],
+                        "version": item["version"],
+                        "summary": item["summary"],
+                        "findings": entry.get("findings") or [],
+                        "scanned_at": entry.get("scanned_at"),
+                    }
+            reply(request_id, {"verdicts": verdicts,
+                "community": [item["id"] for item in items],
+                "reviewing": [item["id"] for item in items if item["busy"]],
+                "counts": counts, "updated": store.get("updated")})
     sys.exit(0)
 
 
