@@ -69,7 +69,7 @@ miyu call plugin_review --action score --target github-bot --json '{"findings": 
 
 ## 发布
 
-改版本号后执行 `miyu pkg pack . --out /tmp/out` 生成 `miyu-plugin-review-<版本>.miyu`，打 `v<版本>` 标签并用 `gh release create` 上传；软件源每天按 `miyu-package` 话题收一次。
+版本号统一按 **YY.MM.N** 写：年份后两位、月份、当月第几次发布，例如 `26.12.1` 是 2026 年 12 月的第一次发布，下个月就是 `27.01.1`。改完版本号执行 `miyu pkg pack . --out /tmp/out` 生成 `miyu-plugin-review-<版本>.miyu`，打 `v<版本>` 标签并用 `gh release create` 上传；软件源每天按 `miyu-package` 话题收一次。
 
 ## 许可
 

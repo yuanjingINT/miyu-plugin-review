@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.10.0"
+VERSION = "26.12.1"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
