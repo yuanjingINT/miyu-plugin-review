@@ -33,9 +33,9 @@ If you are the subagent: do only this, do not install anything, and return the s
 
 ## The safety panel and the start-up scan
 
-The package keeps a sidebar widget (`safety`) listing every community package from the software index: `安全` (safe, verified low), `谨慎` (medium), `风险` (high), `待审` (new version not reviewed yet). Two tools from the extension feed it:
+The package keeps a sidebar widget (`safety`) listing every *installed* community package (not the whole software index): `安全` (safe, verified low), `谨慎` (medium), `风险` (high), `待审` (new version not reviewed yet). Two tools from the extension feed it:
 
-- `plugin_review_status` (read): returns the counts, the `pending` list (new or changed community packages) and the recorded verdicts. `miyu call plugin_review_status` also works.
+- `plugin_review_status` (read): returns the counts, the `pending` list (installed community packages that are new or changed) and the recorded verdicts. `miyu call plugin_review_status` also works.
 - `plugin_review_record` (write): `{package, version, level, summary, findings}` — call it once per reviewed package so the panel updates and the package stops showing as pending.
 
 After the core starts (or when a scheduled task fires), a background session runs the scan. Its job:
@@ -53,7 +53,7 @@ If the two extension tools are missing, the extension is not running: tell the u
 2. Read all of it. A Miyu package is small: the manifest, the scripts, the skill/command text, and any page or web bundle. Look at what the code does when the AI calls the tool and what the skill text tells the model to do.
 3. Report signals with `{"action": "score", "target": "<same target>", "intent": "…", "findings": [...], "notes": [...]}`. `findings` is `[]` when you found nothing. Each finding: `category`, `file` (a path, `index_record` or `facts`), `evidence`, `summary`.
 4. Tell the user the result in their language: the level and recommendation the tool gave, why, the package's standing, and the concrete findings in plain words. Then the install command if they still want it, plus what the install screen will ask them to approve. Do not soften or upgrade the level yourself; if you disagree, say so separately and why.
-5. When the review was for a community package from the index, call `plugin_review_record` with the same package, its index version, the level and a one-line summary, so the safety panel shows it as `安全` / `谨慎` / `风险` instead of `待审`.
+5. When the review was for an installed community package from the index, call `plugin_review_record` with the same package, its index version, the level and a one-line summary, so the safety panel shows it as `安全` / `谨慎` / `风险` instead of `待审`.
 
 ## What normal Miyu packaging looks like: NOT findings
 

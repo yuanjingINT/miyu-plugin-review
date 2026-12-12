@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
@@ -162,10 +162,23 @@ def load_index():
     return None
 
 
+def installed_ids():
+    """已经装上的包：数据根的 opt/ 下每个文件夹就是一个装上的包。"""
+    root = os.path.join(MIYU_HOME, "opt")
+    try:
+        return {name for name in os.listdir(root) if os.path.isdir(os.path.join(root, name))}
+    except OSError:
+        return set()
+
+
 def community_packages(index):
+    """软件源里的、本机已经装上的社区包；没装的只出现在下载页，不审查、不标标签。"""
+    installed = installed_ids()
     packages = []
     for item in (index or {}).get("packages") or []:
         if item.get("official") or not item.get("id"):
+            continue
+        if item["id"] not in installed:
             continue
         packages.append(item)
     return packages
@@ -575,7 +588,7 @@ def serve():
             if ids:
                 names = "、".join(ids)
                 launch_scan(
-                    f"插件安全审查：请审查这些 Miyu 社区软件包：{names}。"
+                    f"插件安全审查：请审查这些已安装的 Miyu 社区软件包：{names}。"
                     "逐个用 subagent(pool=lite, read_only=true) 按 plugin-review 技能审查（plugin_review collect → score），"
                     "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings。"
                     "只做审查：不要调用别的工具，不要发图片、表情、语音，不要安装任何被审的包。"
