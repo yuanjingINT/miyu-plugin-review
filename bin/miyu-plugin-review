@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
@@ -284,6 +284,13 @@ def push(force=False):
     send({"jsonrpc": "2.0", "id": "w%d" % int(time.time() * 1000), "method": "widget.set", "params": widget})
 
 
+def launch_scan(prompt):
+    os.makedirs(LOG_DIR, exist_ok=True)
+    log = open(os.path.join(LOG_DIR, "auto-scan.log"), "a")
+    subprocess.Popen([PROGRAM, "ask", "--permission", "full", "--no-memory", "--no-persona", prompt],
+                     stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+
+
 def maybe_autoscan():
     """核心启动以后，如果社区包有没审过的，就开一个后台会话去审：AI 那一侧仍然走技能里的流程。"""
     if not AUTO_ENABLED:
@@ -304,16 +311,12 @@ def maybe_autoscan():
     except Exception:
         return
     try:
-        os.makedirs(LOG_DIR, exist_ok=True)
         prompt = ("插件启动扫描：调用 plugin_review_status 取待审的社区包（本次最多 8 个），"
                   "逐个用 subagent(pool=lite, read_only=true) 按 plugin-review 技能审查（collect → score），"
                   "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings。"
                   "只做审查：不要调用别的工具，不要发图片、表情、语音，不要安装任何被审的包。"
                   "最后用中文简短汇报审了几个、几个安全、谨慎或风险的包名和原因。")
-        log = open(os.path.join(LOG_DIR, "auto-scan.log"), "a")
-        subprocess.Popen([PROGRAM, "ask", "--permission", "full", "--no-memory", "--no-persona", prompt],
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         start_new_session=True)
+        launch_scan(prompt)
         store = load_store()
         store["auto_scan"] = now
         save_store(store)
@@ -489,7 +492,8 @@ def serve():
             send({"jsonrpc": "2.0", "id": "tools", "method": "provide", "params": {"tools": TOOLS}})
             send({"jsonrpc": "2.0", "id": "methods", "method": "package.methods",
                   "params": {"methods": [{"name": "detail", "timeout_ms": 5000},
-                                           {"name": "badges", "timeout_ms": 5000}]}})
+                                           {"name": "badges", "timeout_ms": 5000},
+                                           {"name": "review", "timeout_ms": 5000}]}})
             ready = True
             push(force=True)
             threading.Thread(target=auto_scan_later, daemon=True).start()
@@ -514,12 +518,26 @@ def serve():
             push(force=True)
         elif method == "method.call" and params.get("method") == "detail":
             reply(request_id, {"content": content()})
+        elif method == "method.call" and params.get("method") == "review":
+            wanted = [str(x) for x in ((params.get("params") or {}).get("packages") or [])]
+            known = {p.get("id") for p in community_packages(load_index())}
+            ids = [x for x in wanted if x in known][:30]
+            if ids:
+                names = "、".join(ids)
+                launch_scan(
+                    f"插件安全审查：请审查这些 Miyu 社区软件包：{names}。"
+                    "逐个用 subagent(pool=lite, read_only=true) 按 plugin-review 技能审查（plugin_review collect → score），"
+                    "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings。"
+                    "只做审查：不要调用别的工具，不要发图片、表情、语音，不要安装任何被审的包。"
+                    "最后用中文简短汇报审了几个、几个安全、谨慎或风险的包名和原因。")
+            reply(request_id, {"started": len(ids), "packages": ids})
         elif method == "method.call" and params.get("method") == "badges":
             _index, _store, items, _counts = rows()
             reply(request_id, {"verdicts": {
                 item["id"]: {"level": item["level"], "version": item["version"], "summary": item["summary"]}
                 for item in items if item["level"] and not item["busy"]
-            }})
+            }, "community": [item["id"] for item in items],
+                "reviewing": [item["id"] for item in items if item["busy"]]})
     sys.exit(0)
 
 
