@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
@@ -110,14 +110,18 @@ TOOLS = [
 
 _lock = threading.Lock()
 _watched = set()
+_page_watched = False
 _last_render = {"sig": None}
 _language = "zh"
 
 
 def send(message):
     with _lock:
-        sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        try:
+            sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError):
+            os._exit(0)  # 核心关了连接，安静退出等它重新拉起
 
 
 def reply(request_id, result):
@@ -244,10 +248,10 @@ def content():
             if item["busy"]:
                 return {"title": item["id"], "detail": detail(item),
                         "right": [{"text": f"{FRAMES[_frame % len(FRAMES)]} {REVIEWING['zh']}", "tone": "accent"}],
-                        "state": "doing"}
+                        "state": "doing", "action": {"open": "details"}}
             return {"title": item["id"], "detail": detail(item),
                     "right": [{"text": text(item["meta"]["zh"], item["meta"]["en"]), "tone": item["meta"]["tone"]}],
-                    "state": item["meta"]["state"]}
+                    "state": item["meta"]["state"], "action": {"open": "details"}}
         blocks.append({"type": "list", "items": [row(item) for item in shown]})
     if len(items) > len(shown):
         blocks.append({"type": "text", "text": text(f"还有 {len(items) - len(shown)} 个没列出",
@@ -271,15 +275,58 @@ def signature():
     return tuple(parts)
 
 
+def page_content():
+    index, store, items, counts = rows()
+    if index is None:
+        return [{"type": "text", "text": text("还没拿到软件源索引，运行一次 miyu pkg update 就来了。",
+                                              "The software index is missing. Run miyu pkg update once."), "tone": "dim"}]
+    verdicts = store.get("packages") or {}
+    blocks = [
+        {"type": "text",
+         "text": text(f"社区包 {counts['total']} · 安全 {counts['safe']} · 谨慎或风险 {counts['warn']}"
+                      f" · 待审 {counts['pending']}",
+                      f"{counts['total']} community · {counts['safe']} safe · {counts['warn']} flagged"
+                      f" · {counts['pending']} to review"),
+         "tone": "bad" if counts["warn"] else "dim"},
+    ]
+    items_out = []
+    for item in items:
+        verdict = verdicts.get(item["id"]) or {}
+        parts = [f"v{item['version']}"]
+        summary = (verdict.get("summary") or item.get("summary") or "").strip()
+        if summary:
+            parts.append(summary)
+        findings = [str(line) for line in (verdict.get("findings") or [])][:4]
+        parts.extend(findings)
+        line = " · ".join(parts)
+        if len(line) > 190:
+            line = line[:189] + "…"
+        items_out.append({"title": item["id"], "detail": line,
+                          "right": [{"text": text(item["meta"]["zh"], item["meta"]["en"]),
+                                     "tone": item["meta"]["tone"]}],
+                          "state": item["meta"]["state"]})
+    if items_out:
+        blocks.append({"type": "list", "items": items_out})
+    if counts["pending"]:
+        blocks.append({"type": "text", "text": text("点侧边栏里的包，或者回上一步点「审查勾选 / 审查全部」。",
+                                                    "Pick packages in the sidebar, or review them from the panel."),
+                       "tone": "dim"})
+    return blocks
+
+
 def push(force=False):
-    if not _watched and not force:
+    if not _watched and not _page_watched and not force:
         return
     sig = signature()
     if not force and sig == _last_render["sig"]:
         return
     _last_render["sig"] = sig
-    widget = {"widget": "safety", "content": content()}
-    send({"jsonrpc": "2.0", "id": "w%d" % int(time.time() * 1000), "method": "widget.set", "params": widget})
+    if _watched or force:
+        send({"jsonrpc": "2.0", "id": "w%d" % int(time.time() * 1000), "method": "widget.set",
+              "params": {"widget": "safety", "content": content()}})
+    if _page_watched or force:
+        send({"jsonrpc": "2.0", "id": "d%d" % int(time.time() * 1000), "method": "widget.set",
+              "params": {"widget": "details", "content": page_content()}})
 
 
 def launch_scan(prompt):
@@ -482,7 +529,7 @@ def serve():
                 sys.exit(1)
             global _language
             _language = (message.get("result") or {}).get("language") or "zh"
-            global AUTO_ENABLED
+            global AUTO_ENABLED, _page_watched
             config = (message.get("result") or {}).get("config") or {}
             value = config.get("miyu-plugin-review.auto_scan", config.get("auto_scan"))
             if isinstance(value, bool):
@@ -499,8 +546,13 @@ def serve():
         if method == "widget.watch" and params.get("widget") == "safety":
             _watched.add(params.get("session") or "-")
             push(force=True)
+        elif method == "widget.watch" and params.get("widget") == "details":
+            _page_watched = True
+            push(force=True)
         elif method == "widget.unwatch" and params.get("widget") == "safety":
             _watched.discard(params.get("session") or "-")
+        elif method == "widget.unwatch" and params.get("widget") == "details":
+            _page_watched = False
         elif method == "tool.call":
             try:
                 handle_tool(request_id, params)
