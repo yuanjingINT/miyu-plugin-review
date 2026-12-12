@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
@@ -227,12 +227,10 @@ def detail(item):
 def content():
     index, store, items, counts = rows()
     if index is None:
-        return [{"type": "heading", "text": text("插件安全", "Plugin safety")},
-                {"type": "text", "text": text("还没拿到软件源索引，运行一次 miyu pkg update 就来了。",
+        return [{"type": "text", "text": text("还没拿到软件源索引，运行一次 miyu pkg update 就来了。",
                                               "The software index is missing. Run miyu pkg update once."),
                  "tone": "dim"}]
-    blocks = [{"type": "heading", "text": text("插件安全", "Plugin safety")},
-              {"type": "text",
+    blocks = [{"type": "text",
                "text": text(f"社区包 {counts['total']} · 安全 {counts['safe']} · 待审 {counts['pending']}"
                             + (f" · 有风险 {counts['warn']}" if counts["warn"] else "")
                             + (f" · 审查中 {counts['reviewing']}" if counts["reviewing"] else ""),
