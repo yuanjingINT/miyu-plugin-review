@@ -25,7 +25,7 @@ Accuracy matters in both directions. A false alarm on a normal package is harmfu
 
 The review is long reading, not hard thinking, so by default let a lightweight subagent do it and bring the result back:
 
-1. Start a subagent with `subagent` and these settings: `pool = "lite"`, `read_only = true`. Give it the package id (or folder / `.miyu` path) and tell it to use this skill: run `plugin_review` with `action=collect`, read the whole evidence, then call `action=score` with its findings, and return **only** the JSON of the score result (`format=json`) plus a one-paragraph intent.
+1. Start a subagent with `subagent` and these settings: `pool = "lite"`, `read_only = true`. Give it the package id (or folder / `.miyu` path) and tell it to use this skill: run `plugin_review` with `action=collect`, read the whole evidence, then call `action=score` with its findings, and return **only** the JSON of the score result (`format=json`) plus a one-paragraph intent, and the model it ran on (`echo $MIYU_MODEL`).
 2. When it comes back, check the result and present it to the user yourself, in their language. Do not redo the level.
 3. If there is no `subagent` tool in this session, or the subagent fails, do the review here directly. Same steps.
 
@@ -42,7 +42,7 @@ After the core starts (or when a scheduled task fires), a background session run
 
 1. Call `plugin_review_status`. If `pending` is empty, say so in one line and stop.
 2. Review each pending package the normal way: collect, then delegate to a `lite` subagent as above (at most 8 in one run; the rest stay pending for the next run).
-3. After each score, call `plugin_review_record` with the level and a one-line summary. `medium` and `high` are the ones the panel marks in colour.
+3. After each score, call `plugin_review_record` with the level, a one-line summary and the `model` the subagent ran on — the panel and the detail page show which model reviewed what. `medium` and `high` are the ones the panel marks in colour.
 4. Finish with a short report in the user's language: how many were reviewed, how many are safe, and the ones that are not — package, level, the signal in one line. No findings at all is also a result worth saying.
 
 If the two extension tools are missing, the extension is not running: tell the user to open the package page and start it (`miyu pkg` list, package `miyu-plugin-review`), or restart the core. Do not fall back to inventing verdicts; review by hand and record later.
@@ -53,7 +53,7 @@ If the two extension tools are missing, the extension is not running: tell the u
 2. Read all of it. A Miyu package is small: the manifest, the scripts, the skill/command text, and any page or web bundle. Look at what the code does when the AI calls the tool and what the skill text tells the model to do.
 3. Report signals with `{"action": "score", "target": "<same target>", "intent": "…", "findings": [...], "notes": [...]}`. `findings` is `[]` when you found nothing. Each finding: `category`, `file` (a path, `index_record` or `facts`), `evidence`, `summary`.
 4. Tell the user the result in their language: the level and recommendation the tool gave, why, the package's standing, and the concrete findings in plain words. Then the install command if they still want it, plus what the install screen will ask them to approve. Do not soften or upgrade the level yourself; if you disagree, say so separately and why.
-5. When the review was for an installed community package from the index, call `plugin_review_record` with the same package, its index version, the level and a one-line summary, so the safety panel shows it as `安全` / `谨慎` / `风险` instead of `待审`.
+5. When the review was for an installed community package from the index, call `plugin_review_record` with the same package, its index version, the level, a one-line summary and `model` (the model the reviewer reported; the panel shows it, and the detail page warns when it is not in the `lite` pool), so the safety panel shows it as `安全` / `谨慎` / `风险` instead of `待审`.
 
 ## What normal Miyu packaging looks like: NOT findings
 

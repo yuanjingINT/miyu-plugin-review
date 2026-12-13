@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-VERSION = "26.12.1"
+VERSION = "26.12.2"
 PROGRAM = os.environ.get("MIYU_PROGRAM") or "miyu"
 STATE_DIR = os.environ.get("MIYU_STATE_DIR") or os.getcwd()
 LOG_DIR = os.environ.get("MIYU_LOG_DIR") or STATE_DIR
@@ -98,6 +98,8 @@ TOOLS = [
                     "description": "Optional: one line per finding, category and what it does.",
                     "items": {"type": "string"},
                 },
+                "model": {"type": "string",
+                          "description": "Which model did the review (echo $MIYU_MODEL), for the panel."},
             },
             "required": ["package", "level"],
         },
@@ -160,6 +162,19 @@ def load_index():
     except (OSError, ValueError):
         pass
     return None
+
+
+def pool_models(pool):
+    """配置里这个池子配置了哪些模型（只取斜杠后面的名字）。"""
+    path = os.path.join(MIYU_HOME, "etc", "config.toml")
+    try:
+        import tomllib
+        with open(path, "rb") as handle:
+            config = tomllib.load(handle)
+        names = (((config.get("pools") or {}).get(pool) or {}).get("models")) or []
+        return [str(name).split("/")[-1] for name in names]
+    except Exception:
+        return []
 
 
 def installed_ids():
@@ -302,10 +317,29 @@ def page_content():
                       f" · {counts['pending']} to review"),
          "tone": "bad" if counts["warn"] else "dim"},
     ]
+    models = {}
+    for verdict in verdicts.values():
+        name = verdict.get("model") or ""
+        if name:
+            models[name] = models.get(name, 0) + 1
+    if models:
+        summary = "、".join(f"{name} ×{count}" for name, count in sorted(models.items(), key=lambda kv: -kv[1]))
+        blocks.append({"type": "text", "text": text(f"审查模型：{summary}", f"Reviewed by: {summary}"), "tone": "dim"})
+        allowed = set(pool_models("lite"))
+        outside = [name for name in models if allowed and name not in allowed]
+        if outside:
+            blocks.append({"type": "text",
+                           "text": text(f"注意：{('、'.join(outside))} 不在 lite 池里，路由可能没照配置走。",
+                                        f"Note: {', '.join(outside)} is not in the lite pool; routing may ignore the config."),
+                           "tone": "warn"})
+
     items_out = []
     for item in items:
         verdict = verdicts.get(item["id"]) or {}
         parts = [f"v{item['version']}"]
+        model = (verdict.get("model") or "").strip()
+        if model:
+            parts.append(f"模型 {model}")
         summary = (verdict.get("summary") or item.get("summary") or "").strip()
         if summary:
             parts.append(summary)
@@ -371,7 +405,7 @@ def maybe_autoscan():
     try:
         prompt = ("插件启动扫描：调用 plugin_review_status 取待审的社区包（本次最多 8 个），"
                   "逐个用 subagent(pool=lite, read_only=true) 按 plugin-review 技能审查（collect → score），"
-                  "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings。"
+                  "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings，model 写子代理实际用的模型（让它 echo $MIYU_MODEL）。"
                   "只做审查：不要调用别的工具，不要发图片、表情、语音，不要安装任何被审的包。"
                   "最后用中文简短汇报审了几个、几个安全、谨慎或风险的包名和原因。")
         launch_scan(prompt)
@@ -501,6 +535,7 @@ def handle_tool(request_id, params):
             "level": level,
             "summary": str(args.get("summary") or "")[:200],
             "findings": findings,
+            "model": str(args.get("model") or "")[:80],
             "scanned_at": int(time.time()),
         }
         store["schema"] = 1
@@ -590,7 +625,7 @@ def serve():
                 launch_scan(
                     f"插件安全审查：请审查这些已安装的 Miyu 社区软件包：{names}。"
                     "逐个用 subagent(pool=lite, read_only=true) 按 plugin-review 技能审查（plugin_review collect → score），"
-                    "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings。"
+                    "每审完一个调用 plugin_review_record 记录 package、version、level、summary、findings，model 写子代理实际用的模型（让它 echo $MIYU_MODEL）。"
                     "只做审查：不要调用别的工具，不要发图片、表情、语音，不要安装任何被审的包。"
                     "最后用中文简短汇报审了几个、几个安全、谨慎或风险的包名和原因。")
             reply(request_id, {"started": len(ids), "packages": ids})
@@ -605,6 +640,7 @@ def serve():
                         "version": item["version"],
                         "summary": item["summary"],
                         "findings": entry.get("findings") or [],
+                        "model": entry.get("model") or "",
                         "scanned_at": entry.get("scanned_at"),
                     }
             reply(request_id, {"verdicts": verdicts,

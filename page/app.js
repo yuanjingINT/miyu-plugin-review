@@ -44,6 +44,7 @@ const T = {
     levels: { low: "safe", medium: "caution", high: "risky", pending: "to review", reviewing: "reviewing" },
     counts: "{total} community · {safe} safe · {warn} flagged · {pending} to review",
     reviewing: " · {n} reviewing",
+    models: "审查模型",
   },
 };
 
@@ -198,10 +199,20 @@ function paint() {
         h("div", { class: "top" },
           h("strong", { text: row.id }),
           verdict ? h("span", { class: "muted", text: `v${verdict.version}` }) : null,
-          chip),
+          chip,
+          verdict && verdict.model ? h("span", { class: "muted model", text: verdict.model }) : null),
         h("div", { class: "summary", text: (verdict && verdict.summary) || "" }),
         details));
   }));
+
+  const models = {};
+  for (const verdict of Object.values(data.verdicts || {})) {
+    if (verdict && verdict.model) models[verdict.model] = (models[verdict.model] || 0) + 1;
+  }
+  const byModel = Object.entries(models)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${name} ×${count}`)
+    .join(" · ");
 
   const updated = data.updated
     ? say("updated", { at: new Date(data.updated * 1000).toLocaleString() })
@@ -214,6 +225,7 @@ function paint() {
       h("span", { class: "sub", text: say("subtitle") }),
       h("span", { class: "muted updated", text: updated })),
     h("p", { class: "stats", text: stats }),
+    byModel ? h("p", { class: "stats models", text: `${say("models")}：${byModel}` }) : null,
     bar,
     rows.length ? list : h("p", { class: "boot", text: say("none") }));
 }
